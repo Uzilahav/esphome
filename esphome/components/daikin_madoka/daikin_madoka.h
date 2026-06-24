@@ -58,9 +58,17 @@ class DaikinMadoka : public climate::Climate, public esphome::ble_client::BLECli
   SemaphoreHandle_t receive_semaphore_ = nullptr;
   Status cur_status_;
 
+  struct QueuedChunk {
+    std::vector<uint8_t> data;
+    uint32_t delay_after_ms;
+  };
+  std::queue<QueuedChunk> send_queue_;
+  uint32_t next_send_time_{0};
+
   std::vector<std::vector<uint8_t>> split_payload_(std::vector<uint8_t> msg);
   std::vector<uint8_t> prepare_message_(uint16_t cmd, std::vector<uint8_t> args);
-  void query_(uint16_t cmd, std::vector<uint8_t> args, int t_d);
+  void query_(uint16_t cmd, std::vector<uint8_t> args, uint32_t t_d);
+  bool send_chunk_(const std::vector<uint8_t> &chk);
   void parse_cb_(std::vector<uint8_t> msg);
   void process_incoming_chunk_(std::vector<uint8_t> chk);
 
@@ -94,8 +102,8 @@ class DaikinMadoka : public climate::Climate, public esphome::ble_client::BLECli
     traits.set_visual_min_temperature(16);
     traits.set_visual_max_temperature(32);
     traits.set_visual_temperature_step(1);
-    traits.add_feature_flags(climate::CLIMATE_SUPPORTS_TWO_POINT_TARGET_TEMPERATURE |
-                             climate::CLIMATE_SUPPORTS_CURRENT_TEMPERATURE);
+    traits.set_supports_two_point_target_temperature(true);
+    traits.set_supports_current_temperature(true);
     return traits;
   }
 };

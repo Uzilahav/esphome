@@ -35,6 +35,16 @@ void DaikinMadoka::loop() {
       this->process_incoming_chunk_(chk);
     }
   }
+
+  // Non-blocking send queue: send one chunk per loop tick when the delay has elapsed
+  if (!this->send_queue_.empty() && millis() >= this->next_send_time_) {
+    auto &item = this->send_queue_.front();
+    if (this->send_chunk_(item.data)) {
+      this->next_send_time_ = millis() + item.delay_after_ms;
+    }
+    this->send_queue_.pop();
+  }
+
   if (this->should_update_) {
     this->should_update_ = false;
     this->update();
@@ -282,31 +292,37 @@ std::vector<uint8_t> DaikinMadoka::prepare_message_(uint16_t cmd, std::vector<ui
   return result;
 }
 
-void DaikinMadoka::query_(uint16_t cmd, std::vector<uint8_t> args, int t_d) {
-  std::vector<uint8_t> payload = this->prepare_message_(cmd, std::move(args));
+bool DaikinMadoka::send_chunk_(const std::vector<uint8_t> &chk) {
+  if (this->node_state != espbt::ClientState::ESTABLISHED)
+    return false;
+  const char *addr = this->parent_->address_str().c_str();
+  esp_err_t status = ESP_FAIL;
+  for (int j = 0; j < BLE_SEND_MAX_RETRIES; j++) {
+    status = esp_ble_gattc_write_char(this->parent_->get_gattc_if(), this->parent_->get_conn_id(), this->wwr_handle_,
+                                      chk.size(), const_cast<uint8_t *>(chk.data()), ESP_GATT_WRITE_TYPE_NO_RSP,
+                                      ESP_GATT_AUTH_REQ_NONE);
+    if (!status)
+      break;
+    ESP_LOGD(TAG, "[%s] esp_ble_gattc_write_char failed (%d of %d), status=%d", addr, j + 1, BLE_SEND_MAX_RETRIES,
+             status);
+  }
+  if (status) {
+    ESP_LOGE(TAG, "[%s] Command could not be sent, last status=%d", addr, status);
+    return false;
+  }
+  return true;
+}
 
-  if (this->node_state != espbt::ClientState::ESTABLISHED) {
+void DaikinMadoka::query_(uint16_t cmd, std::vector<uint8_t> args, uint32_t t_d) {
+  if (this->node_state != espbt::ClientState::ESTABLISHED)
     return;
-  }
+  std::vector<uint8_t> payload = this->prepare_message_(cmd, std::move(args));
   std::vector<std::vector<uint8_t>> chunks = this->split_payload_(payload);
-  const char *addr = this->parent_->address_str();
-  for (auto chk : chunks) {
-    esp_err_t status;
-    for (int j = 0; j < BLE_SEND_MAX_RETRIES; j++) {
-      status = esp_ble_gattc_write_char(this->parent_->get_gattc_if(), this->parent_->get_conn_id(), this->wwr_handle_,
-                                        chk.size(), chk.data(), ESP_GATT_WRITE_TYPE_NO_RSP, ESP_GATT_AUTH_REQ_NONE);
-      if (!status) {
-        break;
-      }
-      ESP_LOGD(TAG, "[%s] esp_ble_gattc_write_char failed (%d of %d), status=%d", addr, j + 1, BLE_SEND_MAX_RETRIES,
-               status);
-    }
-    if (status) {
-      ESP_LOGE(TAG, "[%s] Command could not be sent, last status=%d", addr, status);
-      return;
-    }
+  for (size_t i = 0; i < chunks.size(); i++) {
+    // Only the last chunk of each command carries the inter-command delay
+    uint32_t delay_after = (i == chunks.size() - 1) ? t_d : 0;
+    this->send_queue_.push({chunks[i], delay_after});
   }
-  delay(t_d);
 }
 
 void DaikinMadoka::parse_cb_(std::vector<uint8_t> msg) {
