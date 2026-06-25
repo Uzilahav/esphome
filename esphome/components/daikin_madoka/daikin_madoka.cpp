@@ -141,17 +141,26 @@ void DaikinMadoka::control(const ClimateCall &call) {
 void DaikinMadoka::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param) {
   switch (event) {
     case ESP_GAP_BLE_SEC_REQ_EVT:
+      if (memcmp(param->ble_security.ble_req.bd_addr, this->parent_->get_remote_bda(), ESP_BD_ADDR_LEN) != 0)
+        break;
       esp_ble_gap_security_rsp(param->ble_security.ble_req.bd_addr, true);
       break;
     case ESP_GAP_BLE_NC_REQ_EVT:
+      if (memcmp(param->ble_security.ble_req.bd_addr, this->parent_->get_remote_bda(), ESP_BD_ADDR_LEN) != 0)
+        break;
       esp_ble_confirm_reply(param->ble_security.ble_req.bd_addr, true);
-      ESP_LOGI(TAG, "ESP_GAP_BLE_NC_REQ_EVT, the passkey Notify number: %06d", param->ble_security.key_notif.passkey);
+      ESP_LOGI(TAG, "[%s] ESP_GAP_BLE_NC_REQ_EVT, passkey: %06d", this->get_name().c_str(),
+               param->ble_security.key_notif.passkey);
       break;
     case ESP_GAP_BLE_AUTH_CMPL_EVT: {
+      if (memcmp(param->ble_security.auth_cmpl.bd_addr, this->parent_->get_remote_bda(), ESP_BD_ADDR_LEN) != 0)
+        break;
       if (!param->ble_security.auth_cmpl.success) {
-        ESP_LOGE(TAG, "Authentication failed, status: 0x%x", param->ble_security.auth_cmpl.fail_reason);
+        ESP_LOGE(TAG, "[%s] Authentication failed, status: 0x%x", this->get_name().c_str(),
+                 param->ble_security.auth_cmpl.fail_reason);
         break;
       }
+      ESP_LOGI(TAG, "[%s] Authentication successful", this->get_name().c_str());
       auto *nfy = this->parent_->get_characteristic(MADOKA_SERVICE_UUID, NOTIFY_CHARACTERISTIC_UUID);
       auto *wwr = this->parent_->get_characteristic(MADOKA_SERVICE_UUID, WWR_CHARACTERISTIC_UUID);
       if (nfy == nullptr || wwr == nullptr) {
