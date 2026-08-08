@@ -93,21 +93,13 @@ void DaikinMadoka::control(const ClimateCall &call) {
     }
     this->query_(CMD_SET_SETTING_STATUS, std::vector<uint8_t>{0x20, 0x01, (uint8_t) status_out}, 200);
   }
-  std::vector<uint8_t> temp_setpoint_args;
-  auto target_temperature_high_opt = call.get_target_temperature_high();
-  if (target_temperature_high_opt.has_value()) {
-    uint16_t target_high = target_temperature_high_opt.value() * 128;
-    temp_setpoint_args.insert(temp_setpoint_args.end(),
-                              {0x20, 0x02, (uint8_t) ((target_high >> 8) & 0xFF), (uint8_t) (target_high & 0xFF)});
-  }
-  auto target_temperature_low_opt = call.get_target_temperature_low();
-  if (target_temperature_low_opt.has_value()) {
-    uint16_t target_low = target_temperature_low_opt.value() * 128;
-    temp_setpoint_args.insert(temp_setpoint_args.end(),
-                              {0x21, 0x02, (uint8_t) ((target_low >> 8) & 0xFF), (uint8_t) (target_low & 0xFF)});
-  }
-  if (!temp_setpoint_args.empty()) {
-    this->query_(CMD_SET_SETPOINT, temp_setpoint_args, 400);
+  auto target_temperature_opt = call.get_target_temperature();
+  if (target_temperature_opt.has_value()) {
+    uint16_t target = target_temperature_opt.value() * 128;
+    uint8_t hi = (target >> 8) & 0xFF;
+    uint8_t lo = target & 0xFF;
+    // Send same setpoint for both cooling (0x20) and heating (0x21) slots
+    this->query_(CMD_SET_SETPOINT, std::vector<uint8_t>{0x20, 0x02, hi, lo, 0x21, 0x02, hi, lo}, 400);
   }
   auto fan_mode_opt = call.get_fan_mode();
   if (fan_mode_opt.has_value()) {
@@ -398,12 +390,18 @@ void DaikinMadoka::parse_cb_(std::vector<uint8_t> msg) {
         switch (argument_id) {
           case 0x20: {
             std::vector<uint8_t> val(msg.begin() + i, msg.begin() + i + len);
-            this->target_temperature_high = (float) (val[0] << 8 | val[1]) / 128;
+            float cool_sp = (float) (val[0] << 8 | val[1]) / 128;
+            // Use cooling setpoint for all modes except heat
+            if (this->mode != climate::CLIMATE_MODE_HEAT)
+              this->target_temperature = cool_sp;
             break;
           }
           case 0x21: {
             std::vector<uint8_t> val(msg.begin() + i, msg.begin() + i + len);
-            this->target_temperature_low = (float) (val[0] << 8 | val[1]) / 128;
+            float heat_sp = (float) (val[0] << 8 | val[1]) / 128;
+            // Use heating setpoint only in heat mode
+            if (this->mode == climate::CLIMATE_MODE_HEAT)
+              this->target_temperature = heat_sp;
             break;
           }
         }

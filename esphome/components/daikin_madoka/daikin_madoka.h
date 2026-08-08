@@ -102,7 +102,7 @@ class DaikinMadoka : public climate::Climate, public esphome::ble_client::BLECli
     traits.set_visual_min_temperature(16);
     traits.set_visual_max_temperature(32);
     traits.set_visual_temperature_step(1);
-    traits.set_supports_two_point_target_temperature(true);
+    traits.set_supports_two_point_target_temperature(false);
     traits.set_supports_current_temperature(true);
     return traits;
   }
